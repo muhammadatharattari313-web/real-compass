@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Compass</string>
+    <string name="tab_compass">Compass</string>
+    <string name="tab_about">About</string>
+    <string name="settings_cd">Open compass settings</string>
+    <string name="location_cd">Request or refresh GPS location</string>
+    <string name="direction_label">Direction</string>
+    <string name="accuracy_label">Accuracy</string>
+    <string name="altitude_label">Altitude</string>
+    <string name="latitude_label">Latitude</string>
+    <string name="longitude_label">Longitude</string>
+    <string name="magnetic_interference_title">Magnetic Interference Detected</string>
+    <string name="magnetic_interference_detail">Field %1$.1f µT is outside normal 25–65 µT range. Move away from magnets or metal.</string>
+    <string name="calibration_prompt_title">Calibration Recommended</string>
+    <string name="calibration_prompt_detail">Sensor accuracy is %1$s. Wave your device in a figure-8 motion.</string>
+    <string name="sensor_unavailable_title">Compass Sensor Unavailable</string>
+    <string name="sensor_unavailable_body">This device does not expose a magnetometer or rotation vector sensor required for heading measurement.</string>
+    <string name="calibration_sheet_title">Figure-8 Sensor Calibration</string>
+    <string name="calibration_sheet_body">Hold your phone away from metal objects, magnetic cases, and speakers. Rotate it smoothly through a 3D figure-8 pattern until accuracy reaches HIGH.</string>
+    <string name="settings_sheet_title">Compass Settings</string>
+    <string name="haptic_feedback_title">Haptic Ticks</string>
+    <string name="haptic_feedback_subtitle">Vibrate subtly on cardinal points and every 15°</string>
+    <string name="calibrate_now">Calibration Guide</string>
+    <string name="done">Done</string>
+    <string name="about_title">About Compass</string>
+    <string name="about_subtitle">High-precision tilt-compensated magnetic compass with live interference monitoring and GPS elevation telemetry.</string>
+</resources>

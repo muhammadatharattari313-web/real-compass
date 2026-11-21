@@ -1,0 +1,6 @@
+{
+  "name": "Compass",
+  "description": "Precision tilt-compensated digital compass with neon glassmorphism UI, magnetic interference detection, GPS altitude & coordinates, and AdMob banner integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
