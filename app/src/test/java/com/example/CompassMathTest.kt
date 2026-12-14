@@ -83,4 +83,24 @@ class CompassMathTest {
         assertEquals(HapticCue.CARDINAL, hitNorth.cue)
         assertTrue(hitNorth.updatedAnchorDegrees == 0f)
     }
+
+    @Test
+    fun `gps bearing and distance calculate real headings for non-magnetometer devices`() {
+        // Moving due North (~111m per 0.001 deg latitude)
+        val northBearing = CompassMath.bearingBetween(24.8600, 67.0011, 24.8610, 67.0011)
+        assertEquals(0f, northBearing, 0.5f)
+        val distanceNorth = CompassMath.distanceMetersBetween(24.8600, 67.0011, 24.8610, 67.0011)
+        assertTrue(distanceNorth in 105.0..115.0)
+
+        // Moving due East along equator
+        val eastBearing = CompassMath.bearingBetween(0.0, 67.0000, 0.0, 67.0010)
+        assertEquals(90f, eastBearing, 0.5f)
+    }
+
+    @Test
+    fun `accelerometer tilt reads level when phone is flat`() {
+        val (pitch, roll) = CompassMath.tiltFromAccelerometer(0f, 0f, 9.81f)
+        assertEquals(0f, pitch, 0.5f)
+        assertEquals(0f, roll, 0.5f)
+    }
 }

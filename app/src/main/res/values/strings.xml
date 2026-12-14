@@ -24,5 +24,12 @@
     <string name="calibrate_now">Calibration Guide</string>
     <string name="done">Done</string>
     <string name="about_title">About Compass</string>
-    <string name="about_subtitle">High-precision tilt-compensated magnetic compass with live interference monitoring and GPS elevation telemetry.</string>
+    <string name="about_subtitle">High-precision tilt-compensated digital compass with automatic GPS heading fallback, live interference monitoring, and elevation telemetry.</string>
+    <string name="gps_compass_permission_title">GPS Compass Mode</string>
+    <string name="gps_compass_permission_detail">No magnetic sensor on this device. Tap to enable GPS for live movement heading.</string>
+    <string name="gps_compass_walk_title">GPS Compass Mode · Move to Lock</string>
+    <string name="gps_compass_walk_detail">No magnetic sensor detected. Walk a few steps outdoors so GPS can lock your direction.</string>
+    <string name="gps_compass_active_title">GPS Compass Active</string>
+    <string name="gps_compass_active_detail">Direction updates live from GPS movement on devices without a magnetic sensor.</string>
+    <string name="magnetic_field_not_present">Not on device (GPS Mode)</string>
 </resources>

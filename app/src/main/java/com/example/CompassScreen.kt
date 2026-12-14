@@ -47,17 +47,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.NearMe
-import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.SensorsOff
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Terrain
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -76,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -98,6 +91,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -132,7 +126,6 @@ import com.google.android.gms.ads.AdLoader
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
-import com.google.android.gms.ads.nativead.MediaView
 import com.google.android.gms.ads.nativead.NativeAd
 import com.google.android.gms.ads.nativead.NativeAdOptions
 import com.google.android.gms.ads.nativead.NativeAdView
@@ -163,6 +156,7 @@ fun CompassScreen(
     onRefreshLocation: () -> Unit,
     onDismissCalibrationBanner: () -> Unit,
     modifier: Modifier = Modifier,
+    adsInitialized: Boolean = true,
 ) {
     val view = LocalView.current
     val context = LocalContext.current
@@ -171,7 +165,8 @@ fun CompassScreen(
     var showCalibrationSheet by rememberSaveable { mutableStateOf(false) }
     var nativeAd by remember { mutableStateOf<NativeAd?>(null) }
 
-    LaunchedEffect(context) {
+    LaunchedEffect(context, adsInitialized) {
+        if (!adsInitialized) return@LaunchedEffect
         delay(600L)
         val adLoader = AdLoader.Builder(context, ADMOB_NATIVE_AD_UNIT_ID)
             .forNativeAd { loadedAd ->
@@ -216,35 +211,34 @@ fun CompassScreen(
             .background(TrueBlack)
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        if (!state.hasCompassHardware) {
-            SensorUnavailableState(modifier = Modifier.align(Alignment.Center))
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 840.dp)
-                    .align(Alignment.Center)
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 8.dp, bottom = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                CompassTopBar(
-                    gpsStatus = state.gpsStatus,
-                    onOpenSettings = { showSettingsSheet = true },
-                    onLocationClick = {
-                        if (state.gpsStatus == GpsStatus.PERMISSION_REQUIRED) {
-                            onRequestLocationPermission()
-                        } else {
-                            onRefreshLocation()
-                        }
-                    },
-                )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 840.dp)
+                .align(Alignment.Center)
+                .padding(horizontal = 16.dp)
+                .padding(top = 8.dp, bottom = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            CompassTopBar(
+                gpsStatus = state.gpsStatus,
+                onOpenSettings = { showSettingsSheet = true },
+                onLocationClick = {
+                    if (state.gpsStatus == GpsStatus.PERMISSION_REQUIRED) {
+                        onRequestLocationPermission()
+                    } else {
+                        onRefreshLocation()
+                    }
+                },
+            )
 
-                AlertBannerStack(
-                    state = state,
-                    onOpenCalibration = { showCalibrationSheet = true },
-                    onDismissCalibration = onDismissCalibrationBanner,
-                )
+            AlertBannerStack(
+                state = state,
+                onOpenCalibration = { showCalibrationSheet = true },
+                onDismissCalibration = onDismissCalibrationBanner,
+                onRequestLocationPermission = onRequestLocationPermission,
+                onRefreshLocation = onRefreshLocation,
+            )
 
                 Box(
                     modifier = Modifier
@@ -302,6 +296,7 @@ fun CompassScreen(
                 ) {
                     AdaptiveAdMobBanner(
                         adUnitId = ADMOB_ADAPTIVE_BANNER_AD_UNIT_ID,
+                        adsInitialized = adsInitialized,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("admob_adaptive_banner"),
@@ -309,7 +304,6 @@ fun CompassScreen(
                 }
             }
         }
-    }
 
     if (showSettingsSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -321,6 +315,7 @@ fun CompassScreen(
         ) {
             SettingsBottomSheetContent(
                 hapticsEnabled = state.hapticsEnabled,
+                hasCompassHardware = state.hasCompassHardware,
                 onToggleHaptics = onToggleHaptics,
                 onOpenCalibration = {
                     showSettingsSheet = false
@@ -391,7 +386,7 @@ private fun CompassTopBar(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Explore,
+                    imageVector = ImageVector.vectorResource(R.drawable.ic_explore),
                     contentDescription = null,
                     tint = NeonBlueBright,
                     modifier = Modifier.size(20.dp),
@@ -871,7 +866,7 @@ private fun DirectionAccuracyGlassCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.NearMe,
+                        imageVector = ImageVector.vectorResource(R.drawable.ic_near_me),
                         contentDescription = null,
                         tint = NeonBlue,
                         modifier = Modifier.size(18.dp),
@@ -925,7 +920,7 @@ private fun DirectionAccuracyGlassCard(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.MyLocation,
+                        imageVector = ImageVector.vectorResource(R.drawable.ic_my_location),
                         contentDescription = null,
                         tint = NeonBlue,
                         modifier = Modifier.size(18.dp),
@@ -989,7 +984,7 @@ private fun TelemetryRow(
         }
 
         SmallTelemetryGlassCard(
-            icon = Icons.Rounded.Terrain,
+            icon = ImageVector.vectorResource(R.drawable.ic_terrain),
             label = stringResource(R.string.altitude_label),
             value = altText,
             isPlaceholder = state.altitudeMeters == null,
@@ -1011,7 +1006,7 @@ private fun TelemetryRow(
         )
 
         SmallTelemetryGlassCard(
-            icon = Icons.Rounded.Public,
+            icon = ImageVector.vectorResource(R.drawable.ic_public),
             label = stringResource(R.string.longitude_label),
             value = lonText,
             isPlaceholder = state.longitude == null,
@@ -1121,13 +1116,85 @@ private fun AlertBannerStack(
     state: CompassUiState,
     onOpenCalibration: () -> Unit,
     onDismissCalibration: () -> Unit,
+    onRequestLocationPermission: () -> Unit,
+    onRefreshLocation: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         AnimatedVisibility(
-            visible = state.isMagneticInterference,
+            visible = !state.hasCompassHardware,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            val needsPermission = state.gpsStatus == GpsStatus.PERMISSION_REQUIRED
+            val isLocked = state.hasGpsBearingFix
+            val accentColor = when {
+                needsPermission -> AmberAlert
+                isLocked -> SignalEmerald
+                else -> NeonBlueBright
+            }
+            val containerColor = when {
+                needsPermission -> AmberAlertContainer
+                isLocked -> GlassCardGlow.copy(alpha = 0.7f)
+                else -> GlassCardGlow.copy(alpha = 0.85f)
+            }
+            val title = when {
+                needsPermission -> stringResource(R.string.gps_compass_permission_title)
+                isLocked -> stringResource(R.string.gps_compass_active_title)
+                else -> stringResource(R.string.gps_compass_walk_title)
+            }
+            val detail = when {
+                needsPermission -> stringResource(R.string.gps_compass_permission_detail)
+                isLocked -> stringResource(R.string.gps_compass_active_detail)
+                else -> stringResource(R.string.gps_compass_walk_detail)
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = containerColor,
+                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.75f)),
+                onClick = {
+                    if (needsPermission) {
+                        onRequestLocationPermission()
+                    } else {
+                        onRefreshLocation()
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("gps_compass_mode_banner"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LocationOn,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = accentColor,
+                        )
+                        Text(
+                            text = detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CrispWhite.copy(alpha = 0.9f),
+                        )
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = state.hasCompassHardware && state.isMagneticInterference,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically(),
         ) {
@@ -1145,7 +1212,7 @@ private fun AlertBannerStack(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.WarningAmber,
+                        imageVector = ImageVector.vectorResource(R.drawable.ic_warning_amber),
                         contentDescription = null,
                         tint = TacticalRed,
                         modifier = Modifier.size(18.dp),
@@ -1170,7 +1237,7 @@ private fun AlertBannerStack(
         }
 
         AnimatedVisibility(
-            visible = state.needsCalibration && !state.isCalibrationDismissed,
+            visible = state.hasCompassHardware && state.needsCalibration && !state.isCalibrationDismissed,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically(),
         ) {
@@ -1189,7 +1256,7 @@ private fun AlertBannerStack(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Tune,
+                        imageVector = ImageVector.vectorResource(R.drawable.ic_tune),
                         contentDescription = null,
                         tint = AmberAlert,
                         modifier = Modifier.size(18.dp),
@@ -1228,17 +1295,11 @@ private fun AlertBannerStack(
 @Composable
 private fun AdaptiveAdMobBanner(
     adUnitId: String,
+    adsInitialized: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
     var containerWidthDp by remember { mutableStateOf(0) }
-    var adViewRef by remember { mutableStateOf<AdView?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            adViewRef?.destroy()
-        }
-    }
 
     Box(
         modifier = modifier
@@ -1250,29 +1311,33 @@ private fun AdaptiveAdMobBanner(
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (containerWidthDp > 0) {
-            AndroidView(
-                modifier = Modifier.fillMaxWidth(),
-                factory = { context ->
-                    AdView(context).apply {
-                        this.adUnitId = adUnitId
-                        val adaptiveSize = runCatching {
-                            @Suppress("DEPRECATION")
-                            AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(
-                                context,
-                                containerWidthDp,
-                            )
-                        }.getOrElse {
-                            AdSize.BANNER
+        if (adsInitialized && containerWidthDp > 0) {
+            key(adUnitId, containerWidthDp) {
+                AndroidView(
+                    modifier = Modifier.fillMaxWidth(),
+                    factory = { context ->
+                        AdView(context).apply {
+                            this.adUnitId = adUnitId
+                            val adaptiveSize = runCatching {
+                                @Suppress("DEPRECATION")
+                                AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(
+                                    context,
+                                    containerWidthDp,
+                                )
+                            }.getOrElse {
+                                AdSize.BANNER
+                            }
+                            setAdSize(adaptiveSize)
+                            runCatching {
+                                loadAd(AdRequest.Builder().build())
+                            }
                         }
-                        setAdSize(adaptiveSize)
-                        runCatching {
-                            loadAd(AdRequest.Builder().build())
-                        }
-                        adViewRef = this
-                    }
-                },
-            )
+                    },
+                    onRelease = { adView ->
+                        runCatching { adView.destroy() }
+                    },
+                )
+            }
         }
     }
 }
@@ -1307,7 +1372,7 @@ private fun GlassBottomNavBar(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         BottomNavPillItem(
-            icon = Icons.Rounded.Explore,
+            icon = ImageVector.vectorResource(R.drawable.ic_explore),
             label = stringResource(R.string.tab_compass),
             selected = selectedTab == CompassTab.COMPASS,
             onClick = { onSelectTab(CompassTab.COMPASS) },
@@ -1425,27 +1490,42 @@ private fun AboutDiagnosticsContent(
                 modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                val fieldVal = if (state.magneticFieldMicroTesla > 0f) {
-                    String.format(Locale.US, "%.1f µT", state.magneticFieldMicroTesla)
+                val fieldDisplay = if (!state.hasCompassHardware) {
+                    stringResource(R.string.magnetic_field_not_present)
                 } else {
-                    "-- µT"
+                    val fieldVal = if (state.magneticFieldMicroTesla > 0f) {
+                        String.format(Locale.US, "%.1f µT", state.magneticFieldMicroTesla)
+                    } else {
+                        "-- µT"
+                    }
+                    "$fieldVal (${if (state.isMagneticInterference) "INTERFERENCE" else "NOMINAL"})"
                 }
                 DiagnosticRow(
                     label = "Magnetic Field",
-                    value = "$fieldVal (${if (state.isMagneticInterference) "INTERFERENCE" else "NOMINAL"})",
-                    valueColor = if (state.isMagneticInterference) TacticalRed else SignalEmerald,
+                    value = fieldDisplay,
+                    valueColor = when {
+                        !state.hasCompassHardware -> NeonBlueBright
+                        state.isMagneticInterference -> TacticalRed
+                        else -> SignalEmerald
+                    },
                 )
                 HorizontalDivider(color = GlassCardBorder.copy(alpha = 0.4f))
                 DiagnosticRow(
-                    label = "Sensor Fusion",
-                    value = if (state.usingRotationVector) "Rotation Vector" else "Accel + Magnetometer",
+                    label = "Heading Source",
+                    value = state.headingSource.label,
                     valueColor = NeonBlueBright,
                 )
                 HorizontalDivider(color = GlassCardBorder.copy(alpha = 0.4f))
                 DiagnosticRow(
-                    label = "Sensor Accuracy",
-                    value = "${state.sensorAccuracy.label} (±${state.estimatedErrorDegrees}°)",
-                    valueColor = if (state.needsCalibration) AmberAlert else CrispWhite,
+                    label = "Heading Accuracy",
+                    value = if (state.hasCompassHardware) {
+                        "${state.sensorAccuracy.label} (±${state.estimatedErrorDegrees}°)"
+                    } else if (state.hasGpsBearingFix) {
+                        "GPS LOCK (±${state.estimatedErrorDegrees}°)"
+                    } else {
+                        "WALK TO LOCK"
+                    },
+                    valueColor = if (state.hasCompassHardware && state.needsCalibration) AmberAlert else CrispWhite,
                 )
                 HorizontalDivider(color = GlassCardBorder.copy(alpha = 0.4f))
                 DiagnosticRow(
@@ -1461,21 +1541,23 @@ private fun AboutDiagnosticsContent(
             }
         }
 
-        Button(
-            onClick = onOpenCalibration,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = NeonBlue,
-                contentColor = CrispWhite,
-            ),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.calibrate_now),
-                style = MaterialTheme.typography.titleMedium,
-            )
+        if (state.hasCompassHardware) {
+            Button(
+                onClick = onOpenCalibration,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = NeonBlue,
+                    contentColor = CrispWhite,
+                ),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.calibrate_now),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
         }
 
         if (nativeAd != null) {
@@ -1554,7 +1636,7 @@ private fun populateNativeAdView(
         advertiserView?.visibility = View.VISIBLE
     }
 
-    val mediaView = adView.mediaView as? MediaView
+    val mediaView = adView.mediaView
     val mediaContent = nativeAd.mediaContent
     if (mediaContent == null) {
         mediaView?.visibility = View.GONE
@@ -1593,6 +1675,7 @@ private fun DiagnosticRow(
 @Composable
 private fun SettingsBottomSheetContent(
     hapticsEnabled: Boolean,
+    hasCompassHardware: Boolean,
     onToggleHaptics: () -> Unit,
     onOpenCalibration: () -> Unit,
     onDismiss: () -> Unit,
@@ -1644,21 +1727,23 @@ private fun SettingsBottomSheetContent(
             }
         }
 
-        Button(
-            onClick = onOpenCalibration,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = NeonBlueGlow,
-                contentColor = NeonBlueBright,
-            ),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.calibrate_now),
-                style = MaterialTheme.typography.titleMedium,
-            )
+        if (hasCompassHardware) {
+            Button(
+                onClick = onOpenCalibration,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = NeonBlueGlow,
+                    contentColor = NeonBlueBright,
+                ),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.calibrate_now),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
         }
 
         Button(
@@ -1791,43 +1876,5 @@ private fun CalibrationBottomSheetContent(
                 style = MaterialTheme.typography.titleMedium,
             )
         }
-    }
-}
-
-@Composable
-private fun SensorUnavailableState(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .padding(32.dp)
-            .widthIn(max = 360.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(64.dp)
-                .background(TacticalRedContainer, CircleShape)
-                .border(1.dp, TacticalRed, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.SensorsOff,
-                contentDescription = null,
-                tint = TacticalRed,
-                modifier = Modifier.size(30.dp),
-            )
-        }
-        Text(
-            text = stringResource(R.string.sensor_unavailable_title),
-            style = MaterialTheme.typography.titleLarge,
-            color = CrispWhite,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            text = stringResource(R.string.sensor_unavailable_body),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MutedSilver,
-            textAlign = TextAlign.Center,
-        )
     }
 }

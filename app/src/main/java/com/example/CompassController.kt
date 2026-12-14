@@ -12,6 +12,7 @@ import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
 import android.location.Location
 import android.location.LocationManager
+import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Display
@@ -26,7 +27,10 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -36,6 +40,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+
+enum class HeadingSource(val label: String) {
+    ROTATION_VECTOR("Rotation Vector"),
+    GEOMAGNETIC_ROTATION("Geomagnetic Fusion"),
+    ACCEL_MAGNETOMETER("Accel + Magnetometer"),
+    GPS_BEARING("GPS Compass"),
+}
 
 enum class MagneticStatus {
     UNKNOWN,
@@ -82,6 +93,8 @@ data class CompassUiState(
     val isCalibrationDismissed: Boolean = false,
     val usingRotationVector: Boolean = true,
     val hasCompassHardware: Boolean = true,
+    val headingSource: HeadingSource = HeadingSource.ROTATION_VECTOR,
+    val hasGpsBearingFix: Boolean = false,
     val displayRotation: Int = Surface.ROTATION_0,
     val gpsStatus: GpsStatus = GpsStatus.PERMISSION_REQUIRED,
     val latitude: Double? = null,
@@ -94,8 +107,12 @@ data class CompassUiState(
 
 object CompassMath {
     const val ALPHA: Float = 0.18f
+    const val GPS_ALPHA: Float = 0.35f
     const val MAGNETIC_LOW_THRESHOLD_UT: Float = 15f
     const val MAGNETIC_HIGH_THRESHOLD_UT: Float = 75f
+    const val GPS_MIN_SPEED_MPS: Float = 0.45f
+    const val GPS_MIN_DISPLACEMENT_METERS: Double = 2.0
+    private const val EARTH_RADIUS_METERS: Double = 6_371_000.0
     private const val HAPTIC_TRIGGER_WINDOW_DEG: Float = 1.6f
     private const val HAPTIC_HYSTERESIS_DEG: Float = 7.5f
 
@@ -151,6 +168,49 @@ object CompassMath {
         }
     }
 
+    fun tiltFromAccelerometer(ax: Float, ay: Float, az: Float): Pair<Float, Float> {
+        val norm = sqrt((ax * ax + ay * ay + az * az).toDouble())
+        if (norm < 0.001) return 0f to 0f
+        val nx = ax / norm
+        val ny = ay / norm
+        val nz = az / norm
+        val pitch = Math.toDegrees(atan2(-ny, sqrt(nx * nx + nz * nz))).toFloat()
+        val roll = Math.toDegrees(atan2(nx, nz)).toFloat()
+        return pitch to roll
+    }
+
+    fun distanceMetersBetween(
+        lat1: Double,
+        lon1: Double,
+        lat2: Double,
+        lon2: Double,
+    ): Double {
+        val phi1 = Math.toRadians(lat1)
+        val phi2 = Math.toRadians(lat2)
+        val dPhi = Math.toRadians(lat2 - lat1)
+        val dLambda = Math.toRadians(lon2 - lon1)
+        val sinDPhi = sin(dPhi / 2.0)
+        val sinDLambda = sin(dLambda / 2.0)
+        val a = sinDPhi * sinDPhi + cos(phi1) * cos(phi2) * sinDLambda * sinDLambda
+        val c = 2.0 * atan2(sqrt(a), sqrt((1.0 - a).coerceAtLeast(0.0)))
+        return EARTH_RADIUS_METERS * c
+    }
+
+    fun bearingBetween(
+        lat1: Double,
+        lon1: Double,
+        lat2: Double,
+        lon2: Double,
+    ): Float {
+        val phi1 = Math.toRadians(lat1)
+        val phi2 = Math.toRadians(lat2)
+        val dLambda = Math.toRadians(lon2 - lon1)
+        val y = sin(dLambda) * cos(phi2)
+        val x = cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(dLambda)
+        val rawDeg = Math.toDegrees(atan2(y, x)).toFloat()
+        return normalizeDegrees(rawDeg)
+    }
+
     fun evaluateHapticCrossing(
         degrees: Float,
         lastFiredMarkDegrees: Float?,
@@ -202,19 +262,26 @@ class CompassController(
 
     private val rotationVectorSensor: Sensor? =
         sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+    private val geomagneticRotationSensor: Sensor? =
+        sensorManager.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
     private val accelerometerSensor: Sensor? =
         sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private val magneticFieldSensor: Sensor? =
         sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+
+    private val activeHeadingSource: HeadingSource = resolveHeadingSource()
+    private val hasHardwareCompass: Boolean = activeHeadingSource != HeadingSource.GPS_BEARING
 
     private val _azimuth = MutableStateFlow(0f)
     val azimuth: StateFlow<Float> = _azimuth.asStateFlow()
 
     private val _state = MutableStateFlow(
         CompassUiState(
-            usingRotationVector = rotationVectorSensor != null,
-            hasCompassHardware = rotationVectorSensor != null ||
-                (accelerometerSensor != null && magneticFieldSensor != null),
+            usingRotationVector = activeHeadingSource == HeadingSource.ROTATION_VECTOR ||
+                activeHeadingSource == HeadingSource.GEOMAGNETIC_ROTATION,
+            hasCompassHardware = hasHardwareCompass,
+            headingSource = activeHeadingSource,
+            estimatedErrorDegrees = if (hasHardwareCompass) 2 else 10,
             gpsStatus = if (hasLocationPermission()) GpsStatus.SEARCHING else GpsStatus.PERMISSION_REQUIRED,
         ),
     )
@@ -242,11 +309,13 @@ class CompassController(
     private var lastEmittedAzimuth = -1f
     private var lastEmittedDisplayDeg = -1
     private var lastMagneticUiUpdateMs = 0L
+    private var lastTiltUiUpdateMs = 0L
     private var lastHapticAnchorDegrees: Float? = null
     private var hasInitializedHaptic = false
     private var lastHapticTimestampMs = 0L
     private var sensorsRegistered = false
     private var locationUpdatesActive = false
+    private var previousGpsAnchor: Location? = null
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = Unit
@@ -266,14 +335,24 @@ class CompassController(
         }
     }
 
+    private fun resolveHeadingSource(): HeadingSource {
+        return when {
+            rotationVectorSensor != null -> HeadingSource.ROTATION_VECTOR
+            geomagneticRotationSensor != null -> HeadingSource.GEOMAGNETIC_ROTATION
+            accelerometerSensor != null && magneticFieldSensor != null -> HeadingSource.ACCEL_MAGNETOMETER
+            else -> HeadingSource.GPS_BEARING
+        }
+    }
+
     fun start() {
         val rotation = currentDisplayRotation()
         _state.update {
             it.copy(
                 displayRotation = rotation,
-                hasCompassHardware = rotationVectorSensor != null ||
-                    (accelerometerSensor != null && magneticFieldSensor != null),
-                usingRotationVector = rotationVectorSensor != null,
+                hasCompassHardware = hasHardwareCompass,
+                headingSource = activeHeadingSource,
+                usingRotationVector = activeHeadingSource == HeadingSource.ROTATION_VECTOR ||
+                    activeHeadingSource == HeadingSource.GEOMAGNETIC_ROTATION,
             )
         }
         registerDisplayListener()
@@ -313,26 +392,37 @@ class CompassController(
 
     private fun registerSensors() {
         if (sensorsRegistered) return
-        val hasPrimaryFusion = rotationVectorSensor != null
-        val hasFallbackPair = accelerometerSensor != null && magneticFieldSensor != null
+        var registeredAny = false
 
-        if (!hasPrimaryFusion && !hasFallbackPair) {
-            _state.update { it.copy(hasCompassHardware = false) }
-            return
-        }
+        when (activeHeadingSource) {
+            HeadingSource.ROTATION_VECTOR -> {
+                rotationVectorSensor?.let {
+                    sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+                    registeredAny = true
+                }
+            }
 
-        if (hasPrimaryFusion) {
-            sensorManager.registerListener(
-                this,
-                rotationVectorSensor,
-                SensorManager.SENSOR_DELAY_GAME,
-            )
-        } else {
-            sensorManager.registerListener(
-                this,
-                accelerometerSensor,
-                SensorManager.SENSOR_DELAY_GAME,
-            )
+            HeadingSource.GEOMAGNETIC_ROTATION -> {
+                geomagneticRotationSensor?.let {
+                    sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+                    registeredAny = true
+                }
+            }
+
+            HeadingSource.ACCEL_MAGNETOMETER -> {
+                accelerometerSensor?.let {
+                    sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+                    registeredAny = true
+                }
+            }
+
+            HeadingSource.GPS_BEARING -> {
+                // Devices like Samsung Galaxy A07 still include an accelerometer for live tilt/leveling
+                accelerometerSensor?.let {
+                    sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+                    registeredAny = true
+                }
+            }
         }
 
         magneticFieldSensor?.let { mag ->
@@ -341,8 +431,9 @@ class CompassController(
                 mag,
                 SensorManager.SENSOR_DELAY_GAME,
             )
+            registeredAny = true
         }
-        sensorsRegistered = true
+        sensorsRegistered = registeredAny
     }
 
     private fun unregisterSensors() {
@@ -385,9 +476,14 @@ class CompassController(
             Priority.PRIORITY_BALANCED_POWER_ACCURACY
         }
 
-        val request = LocationRequest.Builder(priority, 10_000L)
-            .setMinUpdateIntervalMillis(4_000L)
-            .setMaxUpdateDelayMillis(15_000L)
+        // Faster GPS cadence on devices without a magnetometer so GPS Compass reacts crisply while walking
+        val intervalMs = if (hasHardwareCompass) 10_000L else 1_500L
+        val minIntervalMs = if (hasHardwareCompass) 4_000L else 1_000L
+        val maxDelayMs = if (hasHardwareCompass) 15_000L else 2_500L
+
+        val request = LocationRequest.Builder(priority, intervalMs)
+            .setMinUpdateIntervalMillis(minIntervalMs)
+            .setMaxUpdateDelayMillis(maxDelayMs)
             .build()
 
         runCatching {
@@ -420,11 +516,84 @@ class CompassController(
                 locationAccuracyMeters = if (location.hasAccuracy()) location.accuracy else null,
             )
         }
+
+        if (!hasHardwareCompass) {
+            processGpsBearing(location)
+        }
+    }
+
+    private fun processGpsBearing(location: Location) {
+        val speedOk = !location.hasSpeed() || location.speed >= CompassMath.GPS_MIN_SPEED_MPS
+        var resolvedBearing: Float? = null
+
+        if (location.hasBearing() && speedOk) {
+            resolvedBearing = CompassMath.normalizeDegrees(location.bearing)
+            previousGpsAnchor = location
+        } else {
+            val anchor = previousGpsAnchor
+            if (anchor == null) {
+                previousGpsAnchor = location
+            } else {
+                val movedMeters = CompassMath.distanceMetersBetween(
+                    anchor.latitude,
+                    anchor.longitude,
+                    location.latitude,
+                    location.longitude,
+                )
+                if (movedMeters >= CompassMath.GPS_MIN_DISPLACEMENT_METERS) {
+                    resolvedBearing = CompassMath.bearingBetween(
+                        anchor.latitude,
+                        anchor.longitude,
+                        location.latitude,
+                        location.longitude,
+                    )
+                    previousGpsAnchor = location
+                }
+            }
+        }
+
+        val targetBearing = resolvedBearing ?: return
+        if (!hasInitialHeading) {
+            smoothedAzimuth = targetBearing
+            hasInitialHeading = true
+        } else {
+            smoothedAzimuth = CompassMath.smoothAngle(
+                currentDegrees = smoothedAzimuth,
+                targetDegrees = targetBearing,
+                alpha = CompassMath.GPS_ALPHA,
+            )
+        }
+
+        lastEmittedAzimuth = smoothedAzimuth
+        _azimuth.value = smoothedAzimuth
+
+        val bearingErrorDeg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            location.hasBearingAccuracy()
+        ) {
+            location.bearingAccuracyDegrees.roundToInt().coerceIn(2, 45)
+        } else {
+            10
+        }
+
+        val displayDeg = (smoothedAzimuth.roundToInt() % 360 + 360) % 360
+        lastEmittedDisplayDeg = displayDeg
+        _state.update { current ->
+            current.copy(
+                azimuthDegrees = smoothedAzimuth,
+                cardinalDirection = CompassMath.cardinalDirection(smoothedAzimuth),
+                estimatedErrorDegrees = bearingErrorDeg,
+                hasGpsBearingFix = true,
+                displayRotation = currentDisplayRotation(),
+            )
+        }
+        maybeEmitHaptic(smoothedAzimuth, _state.value.hapticsEnabled)
     }
 
     override fun onSensorChanged(event: SensorEvent) {
         when (event.sensor.type) {
-            Sensor.TYPE_ROTATION_VECTOR -> {
+            Sensor.TYPE_ROTATION_VECTOR,
+            Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR,
+            -> {
                 val safeVector = if (event.values.size > 4) {
                     event.values.copyOf(4)
                 } else {
@@ -437,10 +606,12 @@ class CompassController(
             Sensor.TYPE_ACCELEROMETER -> {
                 System.arraycopy(event.values, 0, accelValues, 0, minOf(event.values.size, 3))
                 hasAccelSample = true
-                if (rotationVectorSensor == null && hasMagSample) {
+                if (activeHeadingSource == HeadingSource.ACCEL_MAGNETOMETER && hasMagSample) {
                     if (SensorManager.getRotationMatrix(rotationMatrix, null, accelValues, magValues)) {
                         processRotationMatrix()
                     }
+                } else if (activeHeadingSource == HeadingSource.GPS_BEARING) {
+                    processAccelerometerOnlyTilt()
                 }
             }
 
@@ -476,7 +647,7 @@ class CompassController(
                     }
                 }
 
-                if (rotationVectorSensor == null && hasAccelSample) {
+                if (activeHeadingSource == HeadingSource.ACCEL_MAGNETOMETER && hasAccelSample) {
                     if (SensorManager.getRotationMatrix(rotationMatrix, null, accelValues, magValues)) {
                         processRotationMatrix()
                     }
@@ -485,9 +656,35 @@ class CompassController(
         }
     }
 
+    private fun processAccelerometerOnlyTilt() {
+        val (rawPitch, rawRoll) = CompassMath.tiltFromAccelerometer(
+            accelValues[0],
+            accelValues[1],
+            accelValues[2],
+        )
+        smoothedPitch += CompassMath.ALPHA * (rawPitch - smoothedPitch)
+        smoothedRoll += CompassMath.ALPHA * (rawRoll - smoothedRoll)
+
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs - lastTiltUiUpdateMs >= 80L) {
+            lastTiltUiUpdateMs = nowMs
+            _state.update { current ->
+                current.copy(
+                    pitchDegrees = smoothedPitch,
+                    rollDegrees = smoothedRoll,
+                    displayRotation = currentDisplayRotation(),
+                    isLevel = abs(smoothedPitch) <= 3.0f && abs(smoothedRoll) <= 3.0f,
+                )
+            }
+        }
+    }
+
     override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {
+        if (!hasHardwareCompass) return
         if (sensor.type == Sensor.TYPE_MAGNETIC_FIELD ||
-            (sensor.type == Sensor.TYPE_ROTATION_VECTOR && magneticFieldSensor == null)
+            ((sensor.type == Sensor.TYPE_ROTATION_VECTOR ||
+                sensor.type == Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR) &&
+                magneticFieldSensor == null)
         ) {
             val mapped = when (accuracy) {
                 SensorManager.SENSOR_STATUS_ACCURACY_HIGH -> SensorAccuracy.HIGH
